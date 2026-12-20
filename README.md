@@ -200,6 +200,9 @@ Step 7 — Channel setup   Name, niche, goals, style, language
 | Command | Action |
 |---|---|
 | `/status` | Current agent state |
+| `/preview` | Send the rendered video awaiting approval |
+| `/approvevideo` | Approve the pending video for YouTube upload |
+| `/rejectvideo` | Reject the pending preview and clear its checkpoint |
 | `/forza` | Trigger pipeline immediately |
 | `/forzaora <topic>` | Publish now with a specific topic |
 | `/topic <text>` | Add topic to queue |

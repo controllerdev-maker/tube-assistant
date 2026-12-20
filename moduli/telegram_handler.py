@@ -660,6 +660,12 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         "/prossimi — prossimo run e prossimo publish\n"
         "/coda — topic in coda\n"
         "/topic &lt;testo&gt; — aggiungi topic\n"
+        "/create &lt;topic&gt; — screenplay + storyboard cinematico\n"
+        "/screenplay — mostra il draft salvato\n"
+        "/cancelcreate — elimina il draft\n"
+        "/preview — invia il video in attesa di revisione\n"
+        "/approvevideo — approva l'upload su YouTube\n"
+        "/rejectvideo — rifiuta il video in preview\n"
         "/deltopic &lt;numero&gt; — rimuovi topic\n\n"
         "<b>📺 Canale:</b>\n"
         "/canale — info e statistiche\n"
@@ -679,6 +685,73 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 
+async def cmd_create(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    topic = " ".join(ctx.args).strip() if ctx.args else ""
+    if not topic:
+        await update.message.reply_text("Usage: /create <topic>\nExample: /create What if AI became smarter than humans?")
+        return
+    state = _load_state()
+    if state.get("cinematic_generation_in_progress"):
+        await update.message.reply_text("A screenplay is already being generated. Check /screenplay shortly.")
+        return
+    state["cinematic_generation_in_progress"] = True
+    state["cinematic_requested_topic"] = topic
+    _save_state(state)
+    await update.message.reply_text("Building the screenplay and storyboard. This can take a moment.")
+    try:
+        from moduli.cinematic import generate_screenplay, format_screenplay
+        screenplay = await asyncio.to_thread(generate_screenplay, topic)
+        state = _load_state()
+        state["cinematic_draft"] = screenplay
+        state["cinematic_generation_in_progress"] = False
+        state.pop("cinematic_requested_topic", None)
+        state.pop("cinematic_generation_error", None)
+        _save_state(state)
+        rendered = format_screenplay(screenplay)
+        chunk = ""
+        for line in rendered.splitlines():
+            if len(chunk) + len(line) + 1 > 3800 and chunk:
+                await update.message.reply_text(chunk)
+                chunk = ""
+            chunk += line + "\n"
+        if chunk:
+            await update.message.reply_text(chunk)
+        await update.message.reply_text("Draft saved. No video has been generated or uploaded. Use /screenplay to review it or /cancelcreate to discard it.")
+    except Exception as exc:
+        state = _load_state()
+        state["cinematic_generation_in_progress"] = False
+        state["cinematic_generation_error"] = str(exc)[:500]
+        _save_state(state)
+        await update.message.reply_text(f"Screenplay generation failed: {_h(exc)}", parse_mode="HTML")
+
+
+async def cmd_screenplay(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    state = _load_state()
+    screenplay = state.get("cinematic_draft")
+    if not screenplay:
+        await update.message.reply_text("No cinematic draft saved. Start with /create <topic>.")
+        return
+    from moduli.cinematic import format_screenplay
+    rendered = format_screenplay(screenplay)
+    chunk = ""
+    for line in rendered.splitlines():
+        if len(chunk) + len(line) + 1 > 3800 and chunk:
+            await update.message.reply_text(chunk)
+            chunk = ""
+        chunk += line + "\n"
+    if chunk:
+        await update.message.reply_text(chunk)
+
+
+async def cmd_cancelcreate(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    state = _load_state()
+    state.pop("cinematic_draft", None)
+    state.pop("cinematic_requested_topic", None)
+    state["cinematic_generation_in_progress"] = False
+    _save_state(state)
+    await update.message.reply_text("Cinematic draft cleared. No media or YouTube content was changed.")
+
+
 async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     state = _load_state()
     last = state.get("last_run_date", "Mai")
@@ -686,8 +759,16 @@ async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     recent = state.get("recent_topics", [])
     last_video = state.get("video_ids", [None])[0]
 
+    pending_preview = state.get("pending_video_approval")
     ps = state.get("pipeline_status")
-    if ps:
+    if pending_preview:
+        attivita = (
+            "⏸ <b>Video pronto — approvazione richiesta</b>\n"
+            f"Titolo: <i>{_h(pending_preview.get('title', 'Video cinematico'))}</i>\n"
+            "Usa /preview per guardarlo, /approvevideo per autorizzare l'upload "
+            "o /rejectvideo per scartarlo."
+        )
+    elif ps:
         pct = ps.get("pct")
         attivita = (f"🔄 In produzione — step: <b>{_h(ps.get('step', '?'))}</b>"
                     + (f" ({pct}%)" if pct else "")
@@ -1159,6 +1240,74 @@ async def cmd_setdesc(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(f"❌ Errore: {e}")
 
 
+async def cmd_preview(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Send the locally rendered video awaiting approval; never uploads it."""
+    state = _load_state()
+    pending = state.get("pending_video_approval")
+    if not pending:
+        await update.message.reply_text("No video is currently waiting for approval.")
+        return
+    video_path = pending.get("video_path") or "output/output_finale.mp4"
+    if not os.path.isfile(video_path):
+        await update.message.reply_text("The pending preview file is missing. Re-run production.")
+        return
+    size_mb = os.path.getsize(video_path) / (1024 * 1024)
+    if size_mb > 50:
+        await update.message.reply_text(
+            f"Preview is {size_mb:.1f} MB, above this bot's 50 MB send limit. "
+            "The rendered file remains on the production machine."
+        )
+        return
+    await update.message.chat.send_action("upload_video")
+    with open(video_path, "rb") as video:
+        await update.message.reply_video(
+            video,
+            caption=f"PREVIEW — {_h(pending.get('title', 'Cinematic video'))}\n"
+                    "Not uploaded. Use /approvevideo or /rejectvideo.",
+        )
+
+
+async def cmd_approvevideo(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    state = _load_state()
+    pending = state.get("pending_video_approval")
+    if not pending:
+        await update.message.reply_text("No rendered video is waiting for approval.")
+        return
+    video_path = pending.get("video_path") or "output/output_finale.mp4"
+    if not os.path.isfile(video_path):
+        await update.message.reply_text("Cannot approve: the rendered preview file is missing.")
+        return
+    state["video_upload_approved"] = True
+    state["force_run"] = True
+    _save_state(state)
+    await update.message.reply_text(
+        "Approval recorded. The agent will resume the saved pipeline and upload this preview. "
+        "No new render is requested."
+    )
+
+
+async def cmd_rejectvideo(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    state = _load_state()
+    if not state.get("pending_video_approval"):
+        await update.message.reply_text("No rendered video is waiting for rejection.")
+        return
+    state.pop("pending_video_approval", None)
+    state.pop("video_upload_approved", None)
+    state.pop("force_run", None)
+    _save_state(state)
+    checkpoint = "output/pipeline_checkpoint.json"
+    try:
+        if os.path.isfile(checkpoint):
+            os.remove(checkpoint)
+    except OSError as exc:
+        await update.message.reply_text(f"Rejected, but checkpoint cleanup failed: {_h(exc)}")
+        return
+    await update.message.reply_text(
+        "Video rejected. The saved pipeline checkpoint was cleared; no YouTube upload occurred. "
+        "Rendered files were left on disk."
+    )
+
+
 async def cmd_video(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("🔄 Recupero video...")
     loop = asyncio.get_event_loop()
@@ -1475,6 +1624,12 @@ def start_bot() -> threading.Thread | None:
         )
         app.add_handler(CommandHandler("start", _authorized(cmd_start)))
         app.add_handler(CommandHandler("status", _authorized(cmd_status)))
+        app.add_handler(CommandHandler("create", _authorized(cmd_create)))
+        app.add_handler(CommandHandler("screenplay", _authorized(cmd_screenplay)))
+        app.add_handler(CommandHandler("cancelcreate", _authorized(cmd_cancelcreate)))
+        app.add_handler(CommandHandler("preview", _authorized(cmd_preview)))
+        app.add_handler(CommandHandler("approvevideo", _authorized(cmd_approvevideo)))
+        app.add_handler(CommandHandler("rejectvideo", _authorized(cmd_rejectvideo)))
         app.add_handler(CommandHandler("recap", _authorized(cmd_recap)))
         app.add_handler(CommandHandler("preferenze", _authorized(cmd_preferenze)))
         app.add_handler(CommandHandler("setpref", _authorized(cmd_setpref)))
@@ -1507,6 +1662,12 @@ def start_bot() -> threading.Thread | None:
         await app.initialize()
         await app.bot.set_my_commands([
             ("start",          "Mostra tutti i comandi"),
+            ("create",         "Genera screenplay e storyboard cinematico"),
+            ("screenplay",     "Mostra il draft cinematico salvato"),
+            ("cancelcreate",   "Elimina il draft cinematico"),
+            ("preview",        "Invia il video in attesa di approvazione"),
+            ("approvevideo",   "Approva l'upload del video in preview"),
+            ("rejectvideo",    "Rifiuta il video in preview"),
             ("status",         "Stato attuale dell'agent"),
             ("recap",          "Analytics ultimi video"),
             ("forza",          "Lancia la pipeline subito"),

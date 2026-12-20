@@ -87,6 +87,7 @@ notify_config
 )
 from moduli.telegram_handler import start_bot
 from moduli.state_io import load_state as _load_state, save_state as _save_state
+from moduli.pipeline_approval import upload_approval_pending
 from moduli.scheduling import (
     trigger_hours, publish_hours, PUBLISH_SPREADS,
     TRIGGER_LEAD_HOURS, DEFAULT_TRIGGER_HOURS, DEFAULT_VIDEOS_PER_DAY,
@@ -305,6 +306,10 @@ def _get_trigger_hours(state: dict) -> list[int]:
 
 
 def _should_run(state: dict, now: datetime, last_attempt: tuple | None = None) -> bool:
+    # A rendered video must remain paused until an authorized Telegram approval.
+    # Even a scheduled trigger cannot bypass this gate.
+    if upload_approval_pending(state):
+        return False
     if state.get("force_run"):
         return True
     videos_per_day = state.get("videos_per_day", DEFAULT_VIDEOS_PER_DAY)
@@ -547,15 +552,41 @@ def run_pipeline(state: dict, dry_run: bool = False) -> None:
         _save_checkpoint(cp)
     _log(f"  → Thumbnail salvata: {THUMB_PATH}")
 
-    # ── UPLOAD ──────────────────────────────────────────────────────────────
+    # ── UPLOAD APPROVAL GATE ────────────────────────────────────────────────
     _check_abort()
-    _segna_step("upload")
     if dry_run:
         _segna_step("dry_run")
         _log("DRY RUN: upload saltato. Video e thumbnail sono pronti in output/.")
         _pulisci_status_pipeline()
         return
-    _log("📤 [7/7] Upload — caricamento su YouTube...")
+
+    fresh = _load_state()
+    if not fresh.get("video_upload_approved"):
+        fresh["pending_video_approval"] = {
+            "topic": topic,
+            "title": content.get("title", topic),
+            "video_path": VIDEO_PATH,
+            "thumbnail_path": THUMB_PATH,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        fresh.pop("force_run", None)
+        fresh.pop("publish_immediately", None)
+        fresh.pop("abort_pipeline", None)
+        fresh["pipeline_status"] = {
+            "step": "awaiting_approval",
+            "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        }
+        _save_state(fresh)
+        _log("Video renderizzato e in attesa di approvazione Telegram. Nessun upload eseguito.")
+        notify_step(
+            "approval",
+            "Video pronto per la revisione. Apri Telegram e usa /preview, poi "
+            "/approvevideo per autorizzare l'upload oppure /rejectvideo per scartarlo.",
+        )
+        return
+
+    _segna_step("upload")
+    _log("📤 [7/7] Upload — approvazione ricevuta, caricamento su YouTube...")
     if cp.get("video_id"):
         # upload già riuscito in un run precedente crashato subito dopo:
         # NON ricaricare lo stesso video (duplicato sul canale)
@@ -623,6 +654,8 @@ def run_pipeline(state: dict, dry_run: bool = False) -> None:
     fresh.pop("force_run", None)
     fresh.pop("publish_immediately", None)
     fresh.pop("abort_pipeline", None)
+    fresh.pop("pending_video_approval", None)
+    fresh.pop("video_upload_approved", None)
     _increment_runs_today(fresh)
     fresh.pop("pipeline_status", None)
     _save_state(fresh)
