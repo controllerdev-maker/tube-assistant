@@ -1579,6 +1579,9 @@ def start_bot() -> threading.Thread | None:
         await app.initialize()
         await app.bot.set_my_commands([
             ("start",          "Mostra tutti i comandi"),
+            ("create",         "Genera screenplay e storyboard cinematico"),
+            ("screenplay",     "Mostra il draft cinematico salvato"),
+            ("cancelcreate",   "Elimina il draft cinematico"),
             ("status",         "Stato attuale dell'agent"),
             ("recap",          "Analytics ultimi video"),
             ("forza",          "Lancia la pipeline subito"),
