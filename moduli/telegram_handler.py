@@ -679,6 +679,73 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 
+async def cmd_create(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    topic = " ".join(ctx.args).strip() if ctx.args else ""
+    if not topic:
+        await update.message.reply_text("Usage: /create <topic>\\nExample: /create What if AI became smarter than humans?")
+        return
+    state = _load_state()
+    if state.get("cinematic_generation_in_progress"):
+        await update.message.reply_text("A screenplay is already being generated. Check /screenplay shortly.")
+        return
+    state["cinematic_generation_in_progress"] = True
+    state["cinematic_requested_topic"] = topic
+    _save_state(state)
+    await update.message.reply_text("Building the screenplay and storyboard. This can take a moment.")
+    try:
+        from moduli.cinematic import generate_screenplay, format_screenplay
+        screenplay = await asyncio.to_thread(generate_screenplay, topic)
+        state = _load_state()
+        state["cinematic_draft"] = screenplay
+        state["cinematic_generation_in_progress"] = False
+        state.pop("cinematic_requested_topic", None)
+        state.pop("cinematic_generation_error", None)
+        _save_state(state)
+        rendered = format_screenplay(screenplay)
+        chunk = ""
+        for line in rendered.splitlines():
+            if len(chunk) + len(line) + 1 > 3800 and chunk:
+                await update.message.reply_text(chunk)
+                chunk = ""
+            chunk += line + "\\n"
+        if chunk:
+            await update.message.reply_text(chunk)
+        await update.message.reply_text("Draft saved. No video has been generated or uploaded. Use /screenplay to review it or /cancelcreate to discard it.")
+    except Exception as exc:
+        state = _load_state()
+        state["cinematic_generation_in_progress"] = False
+        state["cinematic_generation_error"] = str(exc)[:500]
+        _save_state(state)
+        await update.message.reply_text(f"Screenplay generation failed: {_h(exc)}", parse_mode="HTML")
+
+
+async def cmd_screenplay(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    state = _load_state()
+    screenplay = state.get("cinematic_draft")
+    if not screenplay:
+        await update.message.reply_text("No cinematic draft saved. Start with /create <topic>.")
+        return
+    from moduli.cinematic import format_screenplay
+    rendered = format_screenplay(screenplay)
+    chunk = ""
+    for line in rendered.splitlines():
+        if len(chunk) + len(line) + 1 > 3800 and chunk:
+            await update.message.reply_text(chunk)
+            chunk = ""
+        chunk += line + "\\n"
+    if chunk:
+        await update.message.reply_text(chunk)
+
+
+async def cmd_cancelcreate(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    state = _load_state()
+    state.pop("cinematic_draft", None)
+    state.pop("cinematic_requested_topic", None)
+    state["cinematic_generation_in_progress"] = False
+    _save_state(state)
+    await update.message.reply_text("Cinematic draft cleared. No media or YouTube content was changed.")
+
+
 async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     state = _load_state()
     last = state.get("last_run_date", "Mai")
@@ -1475,6 +1542,9 @@ def start_bot() -> threading.Thread | None:
         )
         app.add_handler(CommandHandler("start", _authorized(cmd_start)))
         app.add_handler(CommandHandler("status", _authorized(cmd_status)))
+        app.add_handler(CommandHandler("create", _authorized(cmd_create)))
+        app.add_handler(CommandHandler("screenplay", _authorized(cmd_screenplay)))
+        app.add_handler(CommandHandler("cancelcreate", _authorized(cmd_cancelcreate)))
         app.add_handler(CommandHandler("recap", _authorized(cmd_recap)))
         app.add_handler(CommandHandler("preferenze", _authorized(cmd_preferenze)))
         app.add_handler(CommandHandler("setpref", _authorized(cmd_setpref)))
