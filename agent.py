@@ -87,6 +87,7 @@ notify_config
 )
 from moduli.telegram_handler import start_bot
 from moduli.state_io import load_state as _load_state, save_state as _save_state
+from moduli.pipeline_approval import upload_approval_pending
 from moduli.scheduling import (
     trigger_hours, publish_hours, PUBLISH_SPREADS,
     TRIGGER_LEAD_HOURS, DEFAULT_TRIGGER_HOURS, DEFAULT_VIDEOS_PER_DAY,
@@ -307,7 +308,7 @@ def _get_trigger_hours(state: dict) -> list[int]:
 def _should_run(state: dict, now: datetime, last_attempt: tuple | None = None) -> bool:
     # A rendered video must remain paused until an authorized Telegram approval.
     # Even a scheduled trigger cannot bypass this gate.
-    if state.get("pending_video_approval") and not state.get("video_upload_approved"):
+    if upload_approval_pending(state):
         return False
     if state.get("force_run"):
         return True
