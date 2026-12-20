@@ -659,7 +659,9 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         "/orari — vedi programma attuale\n"
         "/prossimi — prossimo run e prossimo publish\n"
         "/coda — topic in coda\n"
-        "/topic &lt;testo&gt; — aggiungi topic\n"
+        "/topic &lt;testo&gt; — aggiungi topic\n"        "/create &lt;topic&gt; — screenplay + storyboard cinematico\n"
+        "/screenplay — mostra il draft salvato\n"
+        "/cancelcreate — elimina il draft\n"
         "/deltopic &lt;numero&gt; — rimuovi topic\n\n"
         "<b>📺 Canale:</b>\n"
         "/canale — info e statistiche\n"
@@ -682,7 +684,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 async def cmd_create(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     topic = " ".join(ctx.args).strip() if ctx.args else ""
     if not topic:
-        await update.message.reply_text("Usage: /create <topic>\\nExample: /create What if AI became smarter than humans?")
+        await update.message.reply_text("Usage: /create <topic>\nExample: /create What if AI became smarter than humans?")
         return
     state = _load_state()
     if state.get("cinematic_generation_in_progress"):
@@ -707,7 +709,7 @@ async def cmd_create(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             if len(chunk) + len(line) + 1 > 3800 and chunk:
                 await update.message.reply_text(chunk)
                 chunk = ""
-            chunk += line + "\\n"
+            chunk += line + "\n"
         if chunk:
             await update.message.reply_text(chunk)
         await update.message.reply_text("Draft saved. No video has been generated or uploaded. Use /screenplay to review it or /cancelcreate to discard it.")
@@ -732,7 +734,7 @@ async def cmd_screenplay(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None
         if len(chunk) + len(line) + 1 > 3800 and chunk:
             await update.message.reply_text(chunk)
             chunk = ""
-        chunk += line + "\\n"
+        chunk += line + "\n"
     if chunk:
         await update.message.reply_text(chunk)
 
