@@ -1228,6 +1228,74 @@ async def cmd_setdesc(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(f"❌ Errore: {e}")
 
 
+async def cmd_preview(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Send the locally rendered video awaiting approval; never uploads it."""
+    state = _load_state()
+    pending = state.get("pending_video_approval")
+    if not pending:
+        await update.message.reply_text("No video is currently waiting for approval.")
+        return
+    video_path = pending.get("video_path") or "output/output_finale.mp4"
+    if not os.path.isfile(video_path):
+        await update.message.reply_text("The pending preview file is missing. Re-run production.")
+        return
+    size_mb = os.path.getsize(video_path) / (1024 * 1024)
+    if size_mb > 50:
+        await update.message.reply_text(
+            f"Preview is {size_mb:.1f} MB, above this bot's 50 MB send limit. "
+            "The rendered file remains on the production machine."
+        )
+        return
+    await update.message.chat.send_action("upload_video")
+    with open(video_path, "rb") as video:
+        await update.message.reply_video(
+            video,
+            caption=f"PREVIEW — {_h(pending.get('title', 'Cinematic video'))}\n"
+                    "Not uploaded. Use /approvevideo or /rejectvideo.",
+        )
+
+
+async def cmd_approvevideo(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    state = _load_state()
+    pending = state.get("pending_video_approval")
+    if not pending:
+        await update.message.reply_text("No rendered video is waiting for approval.")
+        return
+    video_path = pending.get("video_path") or "output/output_finale.mp4"
+    if not os.path.isfile(video_path):
+        await update.message.reply_text("Cannot approve: the rendered preview file is missing.")
+        return
+    state["video_upload_approved"] = True
+    state["force_run"] = True
+    _save_state(state)
+    await update.message.reply_text(
+        "Approval recorded. The agent will resume the saved pipeline and upload this preview. "
+        "No new render is requested."
+    )
+
+
+async def cmd_rejectvideo(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    state = _load_state()
+    if not state.get("pending_video_approval"):
+        await update.message.reply_text("No rendered video is waiting for rejection.")
+        return
+    state.pop("pending_video_approval", None)
+    state.pop("video_upload_approved", None)
+    state.pop("force_run", None)
+    _save_state(state)
+    checkpoint = "output/pipeline_checkpoint.json"
+    try:
+        if os.path.isfile(checkpoint):
+            os.remove(checkpoint)
+    except OSError as exc:
+        await update.message.reply_text(f"Rejected, but checkpoint cleanup failed: {_h(exc)}")
+        return
+    await update.message.reply_text(
+        "Video rejected. The saved pipeline checkpoint was cleared; no YouTube upload occurred. "
+        "Rendered files were left on disk."
+    )
+
+
 async def cmd_video(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("🔄 Recupero video...")
     loop = asyncio.get_event_loop()
@@ -1547,6 +1615,9 @@ def start_bot() -> threading.Thread | None:
         app.add_handler(CommandHandler("create", _authorized(cmd_create)))
         app.add_handler(CommandHandler("screenplay", _authorized(cmd_screenplay)))
         app.add_handler(CommandHandler("cancelcreate", _authorized(cmd_cancelcreate)))
+        app.add_handler(CommandHandler("preview", _authorized(cmd_preview)))
+        app.add_handler(CommandHandler("approvevideo", _authorized(cmd_approvevideo)))
+        app.add_handler(CommandHandler("rejectvideo", _authorized(cmd_rejectvideo)))
         app.add_handler(CommandHandler("recap", _authorized(cmd_recap)))
         app.add_handler(CommandHandler("preferenze", _authorized(cmd_preferenze)))
         app.add_handler(CommandHandler("setpref", _authorized(cmd_setpref)))
@@ -1582,6 +1653,9 @@ def start_bot() -> threading.Thread | None:
             ("create",         "Genera screenplay e storyboard cinematico"),
             ("screenplay",     "Mostra il draft cinematico salvato"),
             ("cancelcreate",   "Elimina il draft cinematico"),
+            ("preview",        "Invia il video in attesa di approvazione"),
+            ("approvevideo",   "Approva l'upload del video in preview"),
+            ("rejectvideo",    "Rifiuta il video in preview"),
             ("status",         "Stato attuale dell'agent"),
             ("recap",          "Analytics ultimi video"),
             ("forza",          "Lancia la pipeline subito"),
