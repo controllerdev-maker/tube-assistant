@@ -659,9 +659,13 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         "/orari — vedi programma attuale\n"
         "/prossimi — prossimo run e prossimo publish\n"
         "/coda — topic in coda\n"
-        "/topic &lt;testo&gt; — aggiungi topic\n"        "/create &lt;topic&gt; — screenplay + storyboard cinematico\n"
+        "/topic &lt;testo&gt; — aggiungi topic\n"
+        "/create &lt;topic&gt; — screenplay + storyboard cinematico\n"
         "/screenplay — mostra il draft salvato\n"
         "/cancelcreate — elimina il draft\n"
+        "/preview — invia il video in attesa di revisione\n"
+        "/approvevideo — approva l'upload su YouTube\n"
+        "/rejectvideo — rifiuta il video in preview\n"
         "/deltopic &lt;numero&gt; — rimuovi topic\n\n"
         "<b>📺 Canale:</b>\n"
         "/canale — info e statistiche\n"
@@ -755,8 +759,16 @@ async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     recent = state.get("recent_topics", [])
     last_video = state.get("video_ids", [None])[0]
 
+    pending_preview = state.get("pending_video_approval")
     ps = state.get("pipeline_status")
-    if ps:
+    if pending_preview:
+        attivita = (
+            "⏸ <b>Video pronto — approvazione richiesta</b>\n"
+            f"Titolo: <i>{_h(pending_preview.get('title', 'Video cinematico'))}</i>\n"
+            "Usa /preview per guardarlo, /approvevideo per autorizzare l'upload "
+            "o /rejectvideo per scartarlo."
+        )
+    elif ps:
         pct = ps.get("pct")
         attivita = (f"🔄 In produzione — step: <b>{_h(ps.get('step', '?'))}</b>"
                     + (f" ({pct}%)" if pct else "")
