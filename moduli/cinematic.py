@@ -87,19 +87,34 @@ For hypothetical topics, do not present invented events as facts."""
     return validate_screenplay(data)
 
 def format_screenplay(data):
-    lines = [f"<b>{data['title']}</b>", f"<i>{data['logline']}</i>", "",
-             f"<b>Synopsis</b>\n{data['synopsis']}",
-             f"\n<b>Style:</b> {data['style']}",
-             f"<b>Estimated runtime:</b> {data['estimated_duration_seconds']} seconds"]
+    lines = [
+        data["title"],
+        data["logline"],
+        "",
+        "SYNOPSIS",
+        data["synopsis"],
+        "",
+        f"STYLE: {data['style']}",
+        f"ESTIMATED RUNTIME: {data['estimated_duration_seconds']} seconds",
+    ]
     if data["characters"]:
-        lines.append("\n<b>Characters</b>")
+        lines.append("")
+        lines.append("CHARACTERS")
         for c in data["characters"]:
-            lines.append(f"• <b>{c['name']}</b> — {c['role']} | Voice: {c['voice']}")
-    lines.append("\n<b>Storyboard</b>")
+            lines.append(f"- {c['name']} | Role: {c['role']} | Visual: {c['visual_identity']} | Voice: {c['voice']}")
+    lines.append("")
+    lines.append("STORYBOARD")
     for scene in data["scenes"]:
-        lines.append(f"\n<b>{scene['number']}. {scene['heading']}</b> ({scene['duration_seconds']}s)\n"
-                     f"<b>Action:</b> {scene['action']}\n<b>Camera:</b> {scene['camera']}\n"
-                     f"<b>Narration:</b> {scene['narration'] or 'None'}")
+        lines.extend([
+            "",
+            f"SCENE {scene['number']}: {scene['heading']} ({scene['duration_seconds']}s)",
+            f"ACTION: {scene['action']}",
+            f"CAMERA: {scene['camera']}",
+            f"VISUAL GENERATION PROMPT: {scene['visual_prompt']}",
+            f"NARRATION: {scene['narration'] or 'None'}",
+        ])
         for line in scene["dialogue"]:
-            lines.append(f"<b>{line['speaker']}:</b> {line['text']}")
+            lines.append(f"DIALOGUE — {line['speaker']} ({line['delivery']}): {line['text']}")
+        lines.append(f"SOUND DESIGN: {scene['sound_design']}")
+        lines.append(f"TRANSITION: {scene['transition']}")
     return "\n".join(lines)
